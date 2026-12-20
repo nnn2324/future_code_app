@@ -6,6 +6,7 @@
 #include <QStringList>
 #include <QWidget>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
@@ -204,10 +205,17 @@ class MainWindow : public QMainWindow {
         auto *stats = new QHBoxLayout;
         auto makeStat = [](QString name) { auto *box = new QFrame; box->setObjectName("statCard"); auto *l = new QVBoxLayout(box); auto *v = new QLabel("0"); v->setObjectName("statValue"); auto *n = new QLabel(name); n->setObjectName("muted"); l->addWidget(v); l->addWidget(n); return box; };
         stats->addWidget(makeStat("Всего целей")); stats->addWidget(makeStat("Активных")); stats->addWidget(makeStat("Завершённых")); layout->addLayout(stats);
-        auto *row = new QHBoxLayout; auto *label = new QLabel("Мои цели"); label->setObjectName("sectionTitle"); row->addWidget(label); row->addStretch(); row->addWidget(actionButton("+ Новая цель")); layout->addLayout(row);
+        auto *row = new QHBoxLayout;
+        auto *label = new QLabel("Мои цели");
+        label->setObjectName("sectionTitle");
+        auto *newGoalButton = actionButton("+ Новая цель");
+        row->addWidget(label);
+        row->addStretch();
+        row->addWidget(newGoalButton);
+        layout->addLayout(row);
         homeGoalTable = new QTableWidget(0, 4); homeGoalTable->setHorizontalHeaderLabels({"Цель", "Статус", "Срок", "Прогресс"}); homeGoalTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch); homeGoalTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents); homeGoalTable->setSelectionBehavior(QAbstractItemView::SelectRows); homeGoalTable->setEditTriggers(QAbstractItemView::NoEditTriggers); homeGoalTable->verticalHeader()->hide(); homeGoalTable->setAlternatingRowColors(true);
         layout->addWidget(homeGoalTable);
-        connect(row->itemAt(2)->widget(), &QPushButton::clicked, this, [this] { addGoal(); });
+        connect(newGoalButton, &QPushButton::clicked, this, [this] { addGoal(); });
         connect(homeGoalTable, &QTableWidget::cellDoubleClicked, this, [this](int r, int) { if (r >= 0 && r < goals.size()) { selectedGoalId = goals[r].id; pages->setCurrentWidget(goalsPage); refreshAll(); } });
         return page;
     }
@@ -244,7 +252,7 @@ class MainWindow : public QMainWindow {
         if (!homeGoalTable || pages->currentWidget() != homePage) return;
         homeGoalTable->setRowCount(0); int active = 0, finished = 0;
         for (const auto &g : goals) { if (g.status == "Активна") ++active; if (g.status == "Завершена") ++finished; }
-        auto *cards = homePage->findChildren<QFrame*>("statCard");
+        auto cards = homePage->findChildren<QFrame*>("statCard");
         if (cards.size() >= 3) { cards[0]->findChild<QLabel*>("statValue")->setText(QString::number(goals.size())); cards[1]->findChild<QLabel*>("statValue")->setText(QString::number(active)); cards[2]->findChild<QLabel*>("statValue")->setText(QString::number(finished)); }
         for (const auto &g : goals) { int r = homeGoalTable->rowCount(); homeGoalTable->insertRow(r); homeGoalTable->setItem(r,0,new QTableWidgetItem(g.title)); homeGoalTable->setItem(r,1,new QTableWidgetItem(g.status)); homeGoalTable->setItem(r,2,new QTableWidgetItem(g.deadline.toString("dd.MM.yyyy"))); auto *bar = new QProgressBar; bar->setValue(progress(g)); homeGoalTable->setCellWidget(r,3,bar); }
     }
@@ -339,9 +347,137 @@ class MainWindow : public QMainWindow {
     }
     void deleteTask() {Goal*g=findGoal(selectedGoalId);int i=selectedTaskIndex(g);if(i<0)return;if(QMessageBox::question(this,"Удаление","Удалить выбранную задачу? Все последующие этапы сохранятся.")==QMessageBox::Yes){g->tasks.removeAt(i);save();refreshAll();}}
     void checkReminders() {
-        QDateTime now=QDateTime::currentDateTime();
-        for(auto &g:goals) for(auto &t:g.tasks) if(!t.done&&!t.reminded&&t.deadline.isValid()&&now>=t.deadline.addSecs(-3600)) {
-            t.reminded=true;save(); QMessageBox box(QMessageBox::Information,"Напоминание о задаче","Скоро срок выполнения задачи:\n"+t.title+"\nЦель: "+g.title,QMessageBox::NoButton,this);auto *open=box.addButton("Открыть задачу",QMessageBox::AcceptRole);auto *reschedule=box.addButton("Перенести срок",QMessageBox::ActionRole);auto *complete=box.addButton("Выполнено",QMessageBox::ActionRole);box.addButton("Закрыть",QMessageBox::RejectRole);box.exec();if(box.clickedButton()==open){selectedGoalId=g.id;pages->setCurrentWidget(goalsPage);refreshAll();for(int i=0;i<g.tasks.size();++i)if(g.tasks[i].id==t.id){taskTable->selectRow(i);editTask();break;}}else if(box.clickedButton()==reschedule){QDateTime newDate=QInputDialog::getDateTime(this,"Перенос срока","Новый срок выполнения:",t.deadline, QDateTime::currentDateTime(),g.deadline,60,nullptr,Qt::WindowFlags());if(newDate.isValid()){int index=-1;for(int i=0;i<g.tasks.size();++i)if(g.tasks[i].id==t.id)index=i;QDateTime previous=index>0?g.tasks[index-1].deadline:QDateTime();QDateTime next=index+1<g.tasks.size()?g.tasks[index+1].deadline:g.deadline;if((!previous.isValid()||newDate>previous)&&newDate<next){t.deadline=newDate;t.reminded=false;}else QMessageBox::warning(this,"Неверный срок","Новый срок должен находиться между соседними этапами и сроком цели.");}}else if(box.clickedButton()==complete){int index=-1;for(int i=0;i<g.tasks.size();++i)if(g.tasks[i].id==t.id)index=i;if(index==0||g.tasks[index-1].done){t.done=true;if(progress(g)==100){g.status="Завершена";QMessageBox::information(this,"Цель достигнута","Цель достигнута. Отличная работа!");}}else QMessageBox::warning(this,"Порядок этапов","Сначала завершите предыдущую задачу.");}save();refreshAll();break;
+        const QDateTime now = QDateTime::currentDateTime();
+
+        for (int goalIndex = 0; goalIndex < goals.size(); ++goalIndex) {
+            for (int taskIndex = 0; taskIndex < goals[goalIndex].tasks.size(); ++taskIndex) {
+                const Task &task = goals[goalIndex].tasks[taskIndex];
+                if (task.done || task.reminded || !task.deadline.isValid()
+                    || now < task.deadline.addSecs(-3600)) {
+                    continue;
+                }
+
+                const QString goalId = goals[goalIndex].id;
+                const QString taskId = task.id;
+                const QString goalTitle = goals[goalIndex].title;
+                const QString taskTitle = task.title;
+                goals[goalIndex].tasks[taskIndex].reminded = true;
+                save();
+
+                QMessageBox reminder(QMessageBox::Information,
+                                     "Напоминание о задаче",
+                                     "Скоро срок выполнения задачи:\n" + taskTitle
+                                         + "\nЦель: " + goalTitle,
+                                     QMessageBox::NoButton, this);
+                QPushButton *openButton = reminder.addButton(
+                    "Открыть задачу", QMessageBox::AcceptRole);
+                QPushButton *rescheduleButton = reminder.addButton(
+                    "Перенести срок", QMessageBox::ActionRole);
+                QPushButton *completeButton = reminder.addButton(
+                    "Выполнено", QMessageBox::ActionRole);
+                reminder.addButton("Закрыть", QMessageBox::RejectRole);
+                reminder.exec();
+
+                if (reminder.clickedButton() == openButton) {
+                    selectedGoalId = goalId;
+                    pages->setCurrentWidget(goalsPage);
+                    refreshAll();
+
+                    Goal *goal = findGoal(goalId);
+                    if (goal) {
+                        for (int i = 0; i < goal->tasks.size(); ++i) {
+                            if (goal->tasks[i].id == taskId) {
+                                taskTable->selectRow(i);
+                                editTask();
+                                break;
+                            }
+                        }
+                    }
+                } else if (reminder.clickedButton() == rescheduleButton) {
+                    Goal *goal = findGoal(goalId);
+                    if (goal) {
+                        int currentIndex = -1;
+                        for (int i = 0; i < goal->tasks.size(); ++i) {
+                            if (goal->tasks[i].id == taskId) {
+                                currentIndex = i;
+                                break;
+                            }
+                        }
+
+                        if (currentIndex >= 0) {
+                            QDateTimeEdit dateTimeEdit(
+                                goal->tasks[currentIndex].deadline);
+                            dateTimeEdit.setCalendarPopup(true);
+                            dateTimeEdit.setDisplayFormat("dd.MM.yyyy HH:mm");
+
+                            const QDateTime previousDeadline = currentIndex > 0
+                                ? goal->tasks[currentIndex - 1].deadline
+                                : QDateTime();
+                            const QDateTime nextDeadline = currentIndex + 1 < goal->tasks.size()
+                                ? goal->tasks[currentIndex + 1].deadline
+                                : goal->deadline;
+
+                            if (previousDeadline.isValid()) {
+                                dateTimeEdit.setMinimumDateTime(previousDeadline.addSecs(1));
+                            }
+                            if (nextDeadline.isValid()) {
+                                dateTimeEdit.setMaximumDateTime(nextDeadline.addSecs(-1));
+                            }
+
+                            QDialog dialog(this);
+                            dialog.setWindowTitle("Перенос срока задачи");
+                            auto *dialogLayout = new QVBoxLayout(&dialog);
+                            dialogLayout->addWidget(new QLabel("Новый срок выполнения:"));
+                            dialogLayout->addWidget(&dateTimeEdit);
+
+                            auto *dialogButtons = new QDialogButtonBox(
+                                QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+                            dialogButtons->button(QDialogButtonBox::Ok)->setText("Сохранить");
+                            dialogButtons->button(QDialogButtonBox::Cancel)->setText("Отмена");
+                            dialogLayout->addWidget(dialogButtons);
+                            connect(dialogButtons, &QDialogButtonBox::accepted,
+                                    &dialog, &QDialog::accept);
+                            connect(dialogButtons, &QDialogButtonBox::rejected,
+                                    &dialog, &QDialog::reject);
+
+                            if (dialog.exec() == QDialog::Accepted) {
+                                goal->tasks[currentIndex].deadline = dateTimeEdit.dateTime();
+                                goal->tasks[currentIndex].reminded = false;
+                            }
+                        }
+                    }
+                } else if (reminder.clickedButton() == completeButton) {
+                    Goal *goal = findGoal(goalId);
+                    if (goal) {
+                        int currentIndex = -1;
+                        for (int i = 0; i < goal->tasks.size(); ++i) {
+                            if (goal->tasks[i].id == taskId) {
+                                currentIndex = i;
+                                break;
+                            }
+                        }
+
+                        if (currentIndex >= 0
+                            && (currentIndex == 0 || goal->tasks[currentIndex - 1].done)) {
+                            goal->tasks[currentIndex].done = true;
+                            if (!goal->tasks.isEmpty() && progress(*goal) == 100) {
+                                goal->status = "Завершена";
+                                QMessageBox::information(
+                                    this, "Цель достигнута",
+                                    "Цель достигнута. Отличная работа!");
+                            }
+                        } else {
+                            QMessageBox::warning(
+                                this, "Порядок этапов",
+                                "Сначала завершите предыдущую задачу.");
+                        }
+                    }
+                }
+
+                save();
+                refreshAll();
+                return;
+            }
         }
     }
     void refreshAll() { refreshHome();refreshGoals();if(goalFilter){QString old=goalFilter->currentData().toString();goalFilter->blockSignals(true);goalFilter->clear();goalFilter->addItem("Все активные цели","");for(const auto &g:goals)if(g.status=="Активна")goalFilter->addItem(g.title,g.id);int ix=goalFilter->findData(old);goalFilter->setCurrentIndex(ix<0?0:ix);goalFilter->blockSignals(false);refreshReport();} }
