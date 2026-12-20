@@ -1,0 +1,42 @@
+name: Build Windows executable
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Download project source
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+
+      - name: Configure CMake
+        shell: pwsh
+        run: cmake -S . -B build -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+
+      - name: Build Release version
+        run: cmake --build build --config Release --parallel
+
+      - name: Copy Qt runtime files
+        shell: pwsh
+        run: |
+          windeployqt --release --compiler-runtime build/Release/FutureCode.exe
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          Copy-Item -Path build/Release/* -Destination package -Recurse -Force
+          Copy-Item -Path README_START.txt -Destination package/README_START.txt
+          Compress-Archive -Path package/* -DestinationPath FutureCode-Windows-x64.zip -Force
+
+      - name: Publish ready-to-run application
+        uses: actions/upload-artifact@v4
+        with:
+          name: FutureCode-Windows-x64
+          path: FutureCode-Windows-x64.zip
+          if-no-files-found: error
