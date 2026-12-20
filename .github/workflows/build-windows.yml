@@ -48,8 +48,6 @@ jobs:
           New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
           Copy-Item -Path $exePath -Destination "$packageDir/FutureCode.exe"
 
-          # Копируем только библиотеки, необходимые для запуска приложения.
-          # Переводы и программный OpenGL-рендерер этому проекту не требуются.
           windeployqt --release --no-translations --no-opengl-sw --compiler-runtime "$packageDir/FutureCode.exe"
           if ($LASTEXITCODE -ne 0) {
               throw "windeployqt завершился с ошибкой: $LASTEXITCODE"
@@ -65,8 +63,6 @@ jobs:
               Select-Object -First 12 @{Name="MB"; Expression={[math]::Round($_.Length / 1MB, 2)}}, FullName |
               Format-Table -AutoSize
 
-          # Сначала пробуем 7-Zip с максимальным уровнем Deflate,
-          # затем используем штатный архиватор PowerShell.
           $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
           if ($null -ne $sevenZip) {
               & $sevenZip.Source a -tzip -mm=Deflate -mx=9 $zipPath "$packageDir\*" | Out-Host
@@ -82,7 +78,6 @@ jobs:
           $zipMB = [math]::Round($zipBytes / 1000000, 2)
           Write-Host "ИТОГОВЫЙ РАЗМЕР ZIP: $zipMB MB ($zipBytes bytes)"
 
-          # Проверяем строгий лимит 20 000 000 байт (20 MB).
           $limitBytes = 20000000
           if ($zipBytes -gt $limitBytes) {
               Write-Host "Архив превышает лимит. Крупнейшие файлы пакета:"
